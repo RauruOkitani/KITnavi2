@@ -170,3 +170,7 @@ config.example.json を参考にしてください。
 ## 謝辞
 
 ログインの手順は、[kit-portal-mcp](https://github.com/kusakabe1222/kit-portal-mcp) を参考にしました。
+
+## ライセンス
+
+MIT ライセンスです。LICENSE を見てください。
