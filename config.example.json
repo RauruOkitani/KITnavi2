@@ -1,0 +1,15 @@
+{
+ "min_interval_hours": 3,
+ "reach_wait_seconds": 180,
+ "signin_wait_minutes": 20,
+ "keep_window_hours": 12,
+ "refresh_days": 7,
+ "estimate_subjects": [
+  "プロジェクトデザイン実践"
+ ],
+ "auto_signin": true,
+ "discord_user_id": "",
+ "retry_minutes_until_first_success": 30,
+ "evening_hour": 21,
+ "mail": true
+}

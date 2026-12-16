@@ -1,0 +1,21 @@
+# 個人の情報や鍵を含むもの。公開しない
+profile/
+state.json
+state.json.*
+result.json
+最新の結果.md
+メールの見本.html
+log.txt
+log.old.txt
+config.json
+request.json
+run.lock
+*.tmp
+client_secret*.json
+
+# 作業用
+.venv/
+__pycache__/
+*.pyc
+*.bak*
+控え*/
