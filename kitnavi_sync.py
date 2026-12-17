@@ -61,6 +61,8 @@ DEFAULT_CONFIG = {
     "evening_hour": 21,
     "comment": True,
     "comment_model": "gemma3:4b",
+    "remind": True,  # 締切の前に知らせるか。kitnavi_remind.py が読む
+    "remind_minutes": 60,  # 締切の何分前から知らせるか
 }
 
 

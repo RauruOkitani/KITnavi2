@@ -3,6 +3,7 @@
 金沢工業大学のポータル KITナビ から、未提出の課題と締切、時間割、授業明細を読み取り、Discord で知らせる Windows 用のツールです。
 
 - PC にサインインしたり、ネットワークにつないだりするたびに自動で確かめて、Discord に知らせます
+- 締切の1時間前には、提出済みかどうかにかかわらず、かならず知らせます
 - 知らせの最後に、PC の中で動く AI が毎回ちがう一言を添えます
 - Claude から、課題や時間割を聞ける MCP サーバーも付いています
 
@@ -18,8 +19,16 @@
 - [安全のための作り](#安全のための作り)
 - [KITナビから読み取るもの](#kitナビから読み取るもの)
 - [動きの流れ](#動きの流れ)
+  - [全体の図](#全体の図)
+  - [取得の本体 kitnavi_syncpy](#取得の本体-kitnavi_syncpy)
+  - [サインインと取得 Sessionrun](#サインインと取得-sessionrun)
+  - [KITナビを読む collect](#kitナビを読む-collect)
+  - [知らせと一言 notify_discord](#知らせと一言-notify_discord)
+  - [締切1時間前の知らせ kitnavi_remindpy](#締切1時間前の知らせ-kitnavi_remindpy)
+  - [夜の確認 evening_check](#夜の確認-evening_check)
 - [必要なもの](#必要なもの)
 - [入れ方](#入れ方)
+- [締切1時間前の知らせ](#締切1時間前の知らせ)
 - [AI の一言を使う](#ai-の一言を使う)
 - [Claude から使う](#claude-から使う)
 - [使い方](#使い方)
@@ -67,12 +76,26 @@ KITナビ  12/17 水 20:12
 
 3日以内の課題を全部出していれば、3日以内の課題はすべて提出済みです、と届きます。
 
+締切まで1時間を切ると、提出済みの課題もふくめて届きます。
+
+```
+締切まで1時間  12/17 水 23:00
+`23:59 あと59分`  線形代数  未提出
+　　第11週 演習課題
+`23:59 あと59分`  英語コミュニケーション  提出済み
+　　Unit 8 リスニング課題
+
+未提出 1件、提出済み 1件
+提出したかどうかは 12/17 20:12 の取得の時点です
+```
+
 ## できること
 
 | 機能 | 中身 |
 |---|---|
 | Discord の朝の一覧 | その日初めて取れたときに、今日まで、明日まで、3日以内の締切と、今日と明日の授業を送る |
 | Discord の毎回の知らせ | 2回目からも毎回、3日以内の締切、提出済みになった課題、新しい課題や締切の変更を送る |
+| 締切1時間前の知らせ | 締切まで1時間を切った課題を、未提出も提出済みもかならず送る |
 | AI の一言 | 知らせの最後に、Ollama で作った一言を付ける。毎回ちがう文になる |
 | Discord の夜の確認 | 21時になっても一度も取れていなければ知らせる |
 | Windows の通知 | 件数と一番近い締切 |
@@ -85,7 +108,7 @@ KITナビ  12/17 水 20:12
 ## 安全のための作り
 
 - **見るだけ**: KITナビでは読むだけです。提出、送信、削除、設定変更のボタンは押しません
-- **ページを開く回数を控える**: 前回から3時間たつまでは取得しません。一度読んだ提出期間や授業明細は控えておき、変わったときか7日ごとにだけ読み直します
+- **ページを開く回数を控える**: 前回から3時間たつまでは取得しません。一度読んだ提出期間や授業明細は控えておき、変わったときか7日ごとにだけ読み直します。5分ごとに動く締切前の知らせは、KITナビを開かず、取得した結果を読むだけです
 - **パスワードはファイルに残さない**: ユーザ名とパスワードは Windows の資格情報マネージャーに入れます。ファイルにもログにも書きません
 - **アカウントロックを防ぐ**: 自動サインインに一度失敗すると、それ以降の自動サインインを止めます
 - **AI に課題名を渡さない**: 一言を作る AI には、件数と残り時間だけを渡します。課題名、科目名、授業内容は渡しません。AI は PC の中で動くので、外には何も送りません
@@ -134,28 +157,171 @@ collect の結果は result.json に書きます。
 | add_comment | comment_ai.py に一言を頼み、知らせの最後に付ける |
 | evening_check | 夜になっても一度も取れていないときの知らせ |
 
+締切前の知らせは kitnavi_remind.py の関数が result.json から作ります。こちらも KITナビには触りません。
+
+| 関数 | 作るもの |
+|---|---|
+| due_items | 締切まで60分以内の課題。未提出も提出済みも選ぶ。締切を過ぎたものは選ばない |
+| remind_key | 知らせたかどうかを見分ける鍵。課題と締切から作るので、締切が変われば別の知らせになる |
+| message | 締切前の知らせの文。残り時間、提出済みか未提出か、取得の時刻 |
+
 ## 動きの流れ
+
+図はどれもアクティビティ図です。角の丸い枠が始まりと終わり、ひし形が分かれ道、四角が処理です。枠の中の英語の名前は、その処理をする関数です。
+
+### 全体の図
+
+3つのタスクが、それぞれ別の流れを起こします。KITナビを開くのは kitnavi_sync.py だけで、ほかは取得した結果を読むだけです。
+
+```mermaid
+flowchart LR
+    subgraph sched[タスク スケジューラ]
+        T1["KIT-Navi-Sync<br>サインイン、ロック解除<br>ネットワーク接続のとき"]
+        T2["KIT-Navi-Evening<br>毎日21時"]
+        T3["KIT-Navi-Remind<br>5分ごと"]
+    end
+    T1 --> S["kitnavi_sync.py"]
+    T2 -- "--evening" --> S
+    T3 --> R["kitnavi_remind.py"]
+    S <--> K[("KITナビ")]
+    S --> J[("result.json<br>state.json")]
+    S --> C["comment_ai.py"]
+    C <--> O[("Ollama")]
+    J --> R
+    J --> M["kitnavi_mcp.py"]
+    M <--> CL["Claude"]
+    S --> D(["Discord"])
+    R --> D
+```
+
+### 取得の本体 kitnavi_sync.py
+
+タスクか手動実行.cmd で起きてから、窓を閉じるまでの流れです。手動実行のときは、3時間たったかどうかを見ません。
 
 ```mermaid
 flowchart TD
-    A[Windows へのサインイン、ロックの解除、ネットワークへの接続] --> B{ポータルに届くか}
-    B -- 届かない --> X[何もしない]
-    B -- 届く --> C[専用の Edge でポータルを開く]
-    C --> D{サインインが切れているか}
-    D -- 切れている --> E[資格情報マネージャーの値で自動サインイン]
-    D -- 続いている --> F
-    E --> F[時間割、科目、課題、講義ページを読む]
-    F --> G[result.json と 最新の結果.md に書く]
-    G --> H[Ollama で一言を作る]
-    H --> I[Discord と Windows の通知で知らせる]
+    A(["起動"]) --> EV{"--evening か"}
+    EV -- はい --> EC["evening_check<br>夜の確認へ"]
+    EV -- いいえ --> L{"窓がもう開いているか<br>take_lock"}
+    L -- 開いている --> RQ(["開いている窓に<br>頼んで終わる"])
+    L -- 開いていない --> DUE{"前回から3時間たったか<br>is_due"}
+    DUE -- まだ --> N1(["何もしない"])
+    DUE -- たった --> RE{"ポータルに届くか<br>reachable"}
+    RE -- 届かない --> N2(["何もしない<br>VPN につながっていない"])
+    RE -- 届く --> SV["専用の Edge を開く<br>serve"]
+    SV --> RUN["サインインして取得し<br>知らせる<br>Session.run"]
+    RUN --> MIN["窓を最小化して待つ"]
+    MIN --> W{"次の実行を頼まれたか"}
+    W -- 頼まれた --> DUE2{"is_due"}
+    DUE2 -- たった --> RUN
+    DUE2 -- まだ --> MIN
+    W -- "窓が閉じた<br>12時間たった" --> END(["終わる"])
 ```
 
-1. タスク スケジューラが、Windows へのサインイン、ロックの解除、ネットワークへの接続のときに起こします
-2. ポータルに届くかを確かめます。学外では大学の VPN につながっている必要があります。届かなければ何もしません
-3. 専用のプロファイルで Microsoft Edge の窓を開きます。サインインが切れていれば、資格情報マネージャーの値で自動でサインインします
-4. 時間割、履修中の科目、課題状況照会、必要な科目の講義ページを読みます
-5. 結果を result.json と 最新の結果.md に書き、Discord と Windows の通知で知らせます
-6. KITナビのサインインはタブを閉じると切れるので、窓は最小化して最大12時間残します。その間の実行はこの窓が引き受けます
+今日まだ一度も取れていなければ、is_due は3時間を待たずに30分あけて試します。
+
+### サインインと取得 Session.run
+
+```mermaid
+flowchart TD
+    A(["Session.run"]) --> SI{"サインインしているか<br>find_signed_in"}
+    SI -- している --> COL
+    SI -- していない --> AU{"自動サインインできたか<br>auto_signin"}
+    AU -- 入れた --> COL
+    AU -- パスワードが違う --> STOP["自動サインインを止めて<br>Discord で知らせる"]
+    STOP --> WS
+    AU -- "止めてある<br>入れなかった" --> WS{"手でサインインされたか<br>20分待つ wait_signin"}
+    WS -- されない --> E1(["終わる"])
+    WS -- された --> COL["KITナビを読む<br>kitnavi_scrape.collect"]
+    COL --> OK{"取れたか"}
+    OK -- サインインが切れていた --> WS
+    OK -- 失敗した --> RT{"1回目か"}
+    RT -- はい --> TOP["ポータルのトップに戻る"] --> COL
+    RT -- いいえ --> FAIL["失敗を<br>Discord で知らせる"] --> E1
+    OK -- 取れた --> WR["result.json と<br>最新の結果.md に書く<br>write_result"]
+    WR --> NR["Windows の通知<br>notify_result"]
+    NR --> ND["Discord に知らせる<br>notify_discord"]
+    ND --> E2(["終わる"])
+```
+
+### KITナビを読む collect
+
+kitnavi_scrape.py の collect が、ページを読む関数を順に呼びます。講義ページは、要るときだけ開きます。
+
+```mermaid
+flowchart TD
+    A(["collect"]) --> TT["ポータルの時間割 7日分<br>read_timetable"]
+    TT --> KN["KITナビ タブを開く<br>open_kitnavi"]
+    KN --> GS["履修中の科目<br>green_subjects"]
+    GS --> DB["課題状況照会を2回検索<br>dashboard_rows"]
+    DB --> SP["未提出と提出済みに<br>分ける"]
+    SP --> NEED{"読み直す科目があるか"}
+    NEED -- ない --> BUILD
+    NEED -- ある --> LEC["その科目の講義ページ<br>open_lecture"]
+    LEC --> RD["未提出の課題の提出期間<br>read_dialog"]
+    RD --> MORE{"次の科目があるか"}
+    MORE -- ある --> LEC
+    MORE -- ない --> BUILD{"締切を推定する科目か"}
+    BUILD -- はい --> EST["次の講義の前日 23:59"]
+    BUILD -- いいえ --> REAL["提出期間の終わり"]
+    EST --> RES(["result を返す"])
+    REAL --> RES
+```
+
+### 知らせと一言 notify_discord
+
+kitnavi_sync.py の notify_discord と、comment_ai.py の generate の流れです。
+
+```mermaid
+flowchart TD
+    A(["notify_discord"]) --> F{"今日初めての知らせか"}
+    F -- はい --> DM["今日、明日、3日以内の<br>締切と授業<br>daily_message"]
+    F -- いいえ --> RM["3日以内の締切<br>提出済みになった課題<br>前回からの変化<br>run_message"]
+    DM --> AC["一言を頼む<br>add_comment"]
+    RM --> AC
+    AC --> FA["件数と残り時間だけを<br>渡す<br>comment_facts"]
+    FA --> ON{"Ollama が動いているか<br>ensure_running"}
+    ON -- いいえ --> FB["用意した文から選ぶ"]
+    ON -- はい --> GEN["語り手を1人選んで<br>AI に頼む<br>generate"]
+    GEN --> ACC{"使える文か<br>acceptable"}
+    ACC -- 使える --> SEND
+    ACC -- 捨てる --> TR{"4回試したか"}
+    TR -- まだ --> GEN
+    TR -- 試した --> FB
+    FB --> SEND["Discord に送る"]
+    SEND --> SV(["送れたら<br>state.json に控える"])
+```
+
+acceptable は、決まり文句、課題と関係ない話、状況に無い数字、英語、直近12回と似た文を捨てます。
+
+### 締切1時間前の知らせ kitnavi_remind.py
+
+```mermaid
+flowchart TD
+    A(["5分ごとに起きる"]) --> ON{"remind が true か"}
+    ON -- いいえ --> E1(["何もしない"])
+    ON -- はい --> LD["result.json を読む"]
+    LD --> DU["締切まで60分以内の課題<br>未提出も提出済みも<br>due_items"]
+    DU --> NEW{"まだ知らせていない<br>課題があるか<br>remind_key"}
+    NEW -- ない --> E1
+    NEW -- ある --> MS["残り時間と<br>提出済みか未提出かを<br>書く<br>message"]
+    MS --> SD{"Discord に送れたか"}
+    SD -- 送れた --> REC(["remind.json に控える"])
+    SD -- 送れない --> E2(["控えずに終わる<br>5分後に送り直す"])
+```
+
+### 夜の確認 evening_check
+
+```mermaid
+flowchart TD
+    A(["毎日21時"]) --> H{"21時を過ぎているか"}
+    H -- いいえ --> E(["何もしない<br>翌朝に遅れて動いたとき"])
+    H -- はい --> OK{"今日一度でも取れたか"}
+    OK -- 取れた --> E2(["何もしない"])
+    OK -- まだ --> SENT{"今日もう知らせたか"}
+    SENT -- 知らせた --> E2
+    SENT -- まだ --> D(["最後に取れた時刻と<br>理由を<br>Discord で知らせる"])
+```
 
 ## 必要なもの
 
@@ -205,11 +371,30 @@ Edge をそのまま使うので、playwright install でブラウザを入れ�
 & .\install_task.ps1
 ```
 
-管理者の権限は要りません。
+取得の KIT-Navi-Sync、夜の確認の KIT-Navi-Evening、締切前の知らせの KIT-Navi-Remind の3つを登録します。管理者の権限は要りません。
 
 ### 初めての取得
 
 手動実行.cmd をダブルクリックします。Edge の窓が開き、自動でサインインして取得します。Discord に一覧が届けば準備は終わりです。
+
+## 締切1時間前の知らせ
+
+タスク KIT-Navi-Remind が5分ごとに kitnavi_remind.py を動かし、締切まで1時間を切った課題を Discord に送ります。入れ方のタスクの登録で一緒に登録されるので、ほかの準備は要りません。
+
+- **提出済みでもかならず送る**: 未提出も提出済みも送り、どちらなのかを書き添えます
+- **KITナビは開かない**: 最後に取得した result.json を読むだけです。提出したかどうかはその取得の時点のものなので、知らせの最後に取得の時刻を書きます
+- **二度送らない**: 知らせた課題は remind.json に控えます。締切が変われば、新しい締切の1時間前にまた送ります
+- **送れなければ送り直す**: Discord に送れなかったときは控えず、5分後に送り直します
+- **スリープしていたとき**: 締切より前に起きれば、その時点で残り時間を書いて送ります。締切を過ぎたものは送りません
+- **メンション**: 未提出があるときだけ付けます
+
+送らずに中身を見るときは、時刻を決めて試せます。
+
+```powershell
+.\.venv\Scripts\python.exe kitnavi_remind.py --dry-run --now "2026-12-23 23:00"
+```
+
+使わないときは config.json の remind を false にします。
 
 ## AI の一言を使う
 
@@ -274,6 +459,7 @@ claude mcp add kitnavi --scope user -- C:\Tools\KitNavi\.venv\Scripts\python.exe
 | state.json | 前回の実行時刻、読んだ提出期間、授業明細、時間割の控え、直近の一言 |
 | result.json、最新の結果.md | 前回の結果 |
 | log.txt | 実行の記録 |
+| remind.json | 締切前に知らせた課題の控え |
 | config.json | 設定。無ければ初めての実行で作る |
 
 ## 設定 config.json
@@ -294,6 +480,8 @@ config.example.json を参考にしてください。
 | evening_hour | 夜の確認をする時刻 | 21 |
 | comment | 知らせに AI の一言を付けるか | true |
 | comment_model | 一言を作る Ollama のモデル | gemma3:4b |
+| remind | 締切の前に知らせるか。提出済みの課題も知らせる | true |
+| remind_minutes | 締切の何分前から知らせるか | 60 |
 
 時限の開始時刻は kitnavi_sync.py の PERIOD_START にあります。1限 8:40、2限 10:35、3限 13:15、4限 15:10、5限 17:05 です。
 
@@ -305,6 +493,7 @@ config.example.json を参考にしてください。
 | kitnavi_scrape.py | KITナビのページを読む |
 | kitnavi_signin.py | 自動サインイン |
 | kitnavi_secrets.py | 資格情報マネージャーへの保存、読み出し、削除 |
+| kitnavi_remind.py | 締切1時間前の知らせ |
 | comment_ai.py | Ollama で一言を作る |
 | discord_notify.py | Discord に送る |
 | notify.py | Windows の通知 |
@@ -321,10 +510,11 @@ config.example.json を参考にしてください。
 | 一言がいつも同じような文になる | Ollama が動いているか確かめる。動いていないと用意した文から選ぶ |
 | 学内で ollama pull が止まる | 学外のネットワークで取ってくるか、何度かやり直す |
 | 締切がおかしい | KITナビで確かめる。締切は推定と付いたものは目安 |
+| 出したのに締切前の知らせで未提出と出る | 最後の取得より後に出した課題は未提出と出る。知らせの最後の取得の時刻を見る |
 
 ## 外し方
 
-タスクを外します。
+3つのタスクをまとめて外します。
 
 ```powershell
 & .\install_task.ps1 -Uninstall

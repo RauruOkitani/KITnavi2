@@ -1,10 +1,12 @@
-# Registers KIT-Navi-Sync (logon, unlock, network connected) and KIT-Navi-Evening (21:00 daily check).
-# Use -Uninstall to remove both. Runs as the logged-on user without admin rights.
+# Registers KIT-Navi-Sync (logon, unlock, network connected), KIT-Navi-Evening (21:00 daily check)
+# and KIT-Navi-Remind (every 5 minutes, tells Discord 1 hour before each deadline).
+# Use -Uninstall to remove them all. Runs as the logged-on user without admin rights.
 param([switch]$Uninstall)
 $name = 'KIT-Navi-Sync'
 $evening = 'KIT-Navi-Evening'
+$remind = 'KIT-Navi-Remind'
 if ($Uninstall) {
-    foreach ($n in @($name, $evening)) {
+    foreach ($n in @($name, $evening, $remind)) {
         if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
             Unregister-ScheduledTask -TaskName $n -Confirm:$false
             Write-Output "removed $n"
@@ -42,4 +44,10 @@ $daily = New-ScheduledTaskTrigger -Daily -At '21:00'
 $esettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 Register-ScheduledTask -TaskName $evening -Action $eaction -Trigger $daily -Settings $esettings -Principal $principal -Description "KIT Navi: tell Discord if nothing was fetched today. See $dir" -Force | Out-Null
 
-Get-ScheduledTask -TaskName $name, $evening | Select-Object TaskName, State
+# --- remind task: every 5 minutes; reads result.json only, never opens KIT Navi
+$raction = New-ScheduledTaskAction -Execute $py -Argument "`"$dir\kitnavi_remind.py`"" -WorkingDirectory $dir
+$every = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+$rsettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+Register-ScheduledTask -TaskName $remind -Action $raction -Trigger $every -Settings $rsettings -Principal $principal -Description "KIT Navi: tell Discord 1 hour before each deadline, submitted or not. See $dir" -Force | Out-Null
+
+Get-ScheduledTask -TaskName $name, $evening, $remind | Select-Object TaskName, State

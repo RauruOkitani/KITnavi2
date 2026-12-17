@@ -12,5 +12,7 @@
  "retry_minutes_until_first_success": 30,
  "evening_hour": 21,
  "comment": true,
- "comment_model": "gemma3:4b"
+ "comment_model": "gemma3:4b",
+ "remind": true,
+ "remind_minutes": 60
 }
