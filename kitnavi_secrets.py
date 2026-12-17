@@ -3,7 +3,7 @@
   python kitnavi_secrets.py kit        KITナビのユーザ名とパスワードを保存する
   python kitnavi_secrets.py discord    Discord の Webhook URL を保存する
   python kitnavi_secrets.py status     保存されているかどうかだけを表示する
-  python kitnavi_secrets.py remove-kit / remove-discord / remove-gmail   削除する
+  python kitnavi_secrets.py remove-kit / remove-discord   削除する
 
 保存先は資格情報マネージャーの Windows 資格情報、汎用資格情報です。
 VPN スクリプトの KitVpnAutoConnect と同じ方式で、このPCのこのユーザだけが読めます。
@@ -141,14 +141,8 @@ def _save_discord() -> None:
     print(f"\n保存しました。資格情報マネージャーの {DISCORD_TARGET} に入っています。")
 
 
-GMAIL_CLIENT_TARGET = "KitNaviGmailClient"   # gmail_send.py と同じ名前
-GMAIL_TOKEN_TARGET = "KitNaviGmailToken"
-MAIL_TO_TARGET = "KitNaviMailTo"
-
-
 def _status() -> None:
-    for name, t in (("KITナビ", KIT_TARGET), ("Discord", DISCORD_TARGET), ("Gmail のアプリ", GMAIL_CLIENT_TARGET),
-                    ("Gmail の許可", GMAIL_TOKEN_TARGET), ("メールの宛先", MAIL_TO_TARGET)):
+    for name, t in (("KITナビ", KIT_TARGET), ("Discord", DISCORD_TARGET)):
         print(f"{name}: {'保存済み' if exists(t) else 'まだ'}  {t}")
 
 
@@ -186,63 +180,8 @@ def _test_discord() -> None:
     print("送りました。Discord を見てください。")
 
 
-def _setup_gmail() -> None:
-    import os
-    import gmail_send
-    print("Gmail で自分あてにメールを送る準備をします。先に Google Cloud でデスクトップアプリの")
-    print("クライアントを作り、JSON をダウンロードしておきます。手順は 使い方.md の メールの準備 にあります。\n")
-    if exists(GMAIL_CLIENT_TARGET) and input("アプリの情報は保存済みです。入れ直しますか y/n: ").strip().lower() != "y":
-        pass
-    else:
-        print("ダウンロードした client_secret で始まる JSON ファイルを、この画面にドラッグして Enter を押してください。")
-        path = input("JSON ファイル: ").strip().strip('"').strip("'")
-        if not path or not os.path.isfile(path):
-            sys.exit("ファイルが見つからないので、やめました。")
-        gmail_send.save_client(path)
-        print(f"保存しました。資格情報マネージャーの {GMAIL_CLIENT_TARGET} に入っています。")
-        if input("ダウンロードした JSON ファイルを消しますか。中身は保存済みです y/n: ").strip().lower() == "y":
-            os.remove(path)
-            print("消しました。")
-    print()
-    gmail_send.authorize()
-    print(f"\n許可を保存しました。資格情報マネージャーの {GMAIL_TOKEN_TARGET} に入っています。")
-    if not exists(MAIL_TO_TARGET):
-        print("続けて宛先を入れます。")
-        _save_mail_to()
-
-
-def _save_mail_to() -> None:
-    print("KitNavi のメールを送る宛先のアドレスを入れてください。ふつうは許可した Gmail と同じアドレスです。")
-    to = input("宛先: ").strip()
-    if "@" not in to or " " in to:
-        sys.exit("メールアドレスではないようなので保存しませんでした。")
-    write(MAIL_TO_TARGET, "to", to)
-    print(f"保存しました。資格情報マネージャーの {MAIL_TO_TARGET} に入っています。")
-
-
-def _test_mail() -> None:
-    import datetime as dt
-    import os
-    import gmail_send
-    import mail_report
-    here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "result.json"), encoding="utf-8") as f:
-        result = json_load(f)
-    with open(os.path.join(here, "state.json"), encoding="utf-8") as f:
-        state = json_load(f)
-    subject, text, body, _ = mail_report.build(result, state, dt.datetime.now(), None)
-    gmail_send.send("テスト " + subject, text, body)
-    print("前回の取得の内容で、テストのメールを送りました。受信箱を見てください。")
-
-
-def json_load(f):
-    import json
-    return json.load(f)
-
-
 def _menu() -> None:
-    actions = {"1": _save_kit, "2": _save_discord, "3": _set_user_id, "4": _test_discord,
-               "5": _setup_gmail, "6": _save_mail_to, "7": _test_mail}
+    actions = {"1": _save_kit, "2": _save_discord, "3": _set_user_id, "4": _test_discord}
     while True:
         print("=" * 50)
         _status()
@@ -253,16 +192,13 @@ def _menu() -> None:
         print("  2  Discord の Webhook URL を保存する")
         print("  3  Discord の自分のユーザーIDを設定する  メンション用、なくてもよい")
         print("  4  Discord にテストを送る")
-        print("  5  Gmail で送る準備をする  アプリの JSON を入れて、ブラウザで許可する")
-        print("  6  メールの宛先を入れる")
-        print("  7  テストのメールを送る  前回の取得の内容で")
         print("  何も入れずに Enter で終わる")
-        choice = input("\n番号 1から7: ").strip()
+        choice = input("\n番号 1から4: ").strip()
         print()
         if not choice:
             return
         if choice not in actions:
-            print("1から7の番号だけを入れてください。ほかの文字は使わず、保存もしていません。\n")
+            print("1から4の番号だけを入れてください。ほかの文字は使わず、保存もしていません。\n")
             continue
         try:
             actions[choice]()
@@ -286,9 +222,6 @@ def main() -> None:
         print("削除しました" if remove(KIT_TARGET) else "保存されていませんでした")
     elif cmd == "remove-discord":
         print("削除しました" if remove(DISCORD_TARGET) else "保存されていませんでした")
-    elif cmd == "remove-gmail":
-        for t in (GMAIL_CLIENT_TARGET, GMAIL_TOKEN_TARGET, MAIL_TO_TARGET):
-            print(t, "削除しました" if remove(t) else "保存されていませんでした")
     else:
         _status()
 

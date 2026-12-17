@@ -13,8 +13,8 @@
      サインインしていなければ、資格情報マネージャーの KitNaviPortal で自動でサインインする
      送信したのに通らなかったら、自動サインインを止めて Discord で知らせ、手でのサインインを待つ
   3. kitnavi_scrape.collect で取得し、最新の結果.md と result.json に書く。KitNavi MCP はこれを読む
-  4. その日初めて取れたら Discord に一覧を送る。2回目からは新しい課題か締切の変更があるときだけ送る
-     Gmail の準備ができていれば、その日初めて取れたときに詳しい一覧を自分あてにメールで送る
+  4. 毎回 Discord に知らせる。その日初めて取れたら一覧、2回目からは3日以内の締切と前回からの変化
+     どちらも最後に、comment_ai.py が Ollama で作った一言を付ける
   5. サインインを保つため、窓は閉じずに最小化して待つ。次のタスクの実行はこの窓に頼む
      窓を閉じれば終わる。keep_window_hours たっても終わる
 """
@@ -59,7 +59,8 @@ DEFAULT_CONFIG = {
     "discord_user_id": "",
     "retry_minutes_until_first_success": 30,
     "evening_hour": 21,
-    "mail": True,
+    "comment": True,
+    "comment_model": "gemma3:4b",
 }
 
 
@@ -272,7 +273,7 @@ def daily_message(result: dict, now: dt.datetime) -> str:
             for x in items:
                 out += task_block(x, short_dt(x["deadline"]) if full else x["deadline"][11:], mark)
     if not (today_t or tomorrow_t or soon_t):
-        out += ["", "3日以内の締切はありません"]
+        out += ["", "3日以内の課題はすべて提出済みです"]
         nxt = next((x for x in t if x["deadline"] and x["deadline"] >= now_s), None)
         if nxt:
             out += ["", "**次の締切**"] + task_block(nxt, short_dt(nxt["deadline"]))
@@ -327,8 +328,8 @@ def timetable_lines(label: str, items: list[dict], calendar: str | None) -> list
     return out
 
 
-def diff_message(result: dict, known: dict) -> str | None:
-    """前回から増えた課題と締切が変わった課題。無ければ None。"""
+def diff_parts(result: dict, known: dict) -> tuple[list, list]:
+    """前回から増えた課題と、締切が変わった課題 (前の締切, 課題)。"""
     new, moved = [], []
     for x in result["tasks"]:
         if x["overdue"]:
@@ -338,9 +339,11 @@ def diff_message(result: dict, known: dict) -> str | None:
             new.append(x)
         elif known[k] != x["deadline"]:
             moved.append((known[k], x))
-    if not new and not moved:
-        return None
-    out = ["**KITナビ  課題の変更**"]
+    return new, moved
+
+
+def diff_lines(new: list, moved: list) -> list[str]:
+    out: list[str] = []
     if new:
         out += ["", f"**新しい課題  {len(new)}件**"]
         for x in new:
@@ -349,55 +352,112 @@ def diff_message(result: dict, known: dict) -> str | None:
         out += ["", f"**締切の変更  {len(moved)}件**"]
         for old, x in moved:
             out += task_block(x, f"{short_dt(old)} → {short_dt(x['deadline'])}")
+    return out
+
+
+def diff_message(result: dict, known: dict) -> str | None:
+    """前回から増えた課題と締切が変わった課題。無ければ None。"""
+    new, moved = diff_parts(result, known)
+    if not new and not moved:
+        return None
+    return "\n".join(["**KITナビ  課題の変更**"] + diff_lines(new, moved))
+
+
+def soon_tasks(result: dict, now: dt.datetime, days: int = 3) -> list[dict]:
+    """今から days 日後の終わりまでに締切がある未提出。"""
+    now_s = now.strftime("%Y-%m-%d %H:%M")
+    end = (now.date() + dt.timedelta(days=days)).isoformat() + " 23:59"
+    return [x for x in result["tasks"] if not x["overdue"] and x["deadline"] and now_s <= x["deadline"] <= end]
+
+
+def newly_submitted(result: dict, known: dict) -> list[dict]:
+    """前回は未提出で、今回は提出済みになった課題。"""
+    return [x for x in result.get("submitted", []) if task_key(x) in known]
+
+
+def run_message(result: dict, known: dict, now: dt.datetime) -> str:
+    """2回目からの毎回の知らせ。3日以内の締切の状況と、前回からの変わったところ。"""
+    out = [f"**KITナビ  {now.month}/{now.day} {'月火水木金土日'[now.weekday()]} {now:%H:%M}**"]
+    soon = soon_tasks(result, now)
+    if soon:
+        out.append(f"**3日以内の締切  {len(soon)}件**")
+        for x in soon:
+            same_day = x["deadline"][:10] == now.date().isoformat()
+            out += task_block(x, ("今日 " + x["deadline"][11:]) if same_day else short_dt(x["deadline"]),
+                              "（未提出）" if same_day else "")
+    else:
+        out.append("3日以内の課題はすべて提出済みです")
+    out += submitted_lines(newly_submitted(result, known))
+    out += diff_lines(*diff_parts(result, known))
     return "\n".join(out)
 
 
+def submitted_lines(done: list[dict]) -> list[str]:
+    if not done:
+        return []
+    out = ["", f"**提出済みになった  {len(done)}件**"]
+    for x in done:
+        out += [f"**{short_subject(x['subject'])}**", f"{INDENT}{x['title']}"]
+    return out
+
+
+def comment_facts(result: dict, now: dt.datetime, done_count: int) -> dict:
+    """一言コメントの材料。課題名や授業内容は入れない。"""
+    soon = soon_tasks(result, now)
+    today_left = [x for x in soon if x["deadline"][:10] == now.date().isoformat()]
+    h = now.hour
+    part = "深夜" if h < 5 else "朝" if h < 10 else "昼" if h < 15 else "夕方" if h < 19 else "夜"
+    facts = {"曜日": "月火水木金土日"[now.weekday()] + "曜", "時間帯": part,
+             "3日以内の未提出": f"{len(soon)}件", "今日が締切の未提出": f"{len(today_left)}件",
+             "前回の確認から提出済みになった": f"{done_count}件"}
+    if soon:  # 科目名を渡すと小さいモデルはその科目の話ばかりになるので、残り時間だけ渡す
+        left = dt.datetime.strptime(soon[0]["deadline"], "%Y-%m-%d %H:%M") - now
+        hours = int(left.total_seconds() // 3600)
+        facts["一番近い締切まで"] = f"あと{hours}時間" if hours < 48 else f"あと{left.days}日"
+    classes = (result.get("timetable") or {}).get(now.date().isoformat())
+    if classes is not None:
+        facts["今日の授業"] = f"{len(classes)}コマ" if classes else "なし"
+    return facts
+
+
+def add_comment(msg: str, result: dict, cfg: dict, state: dict, now: dt.datetime, done_count: int,
+                *, remember: bool) -> str:
+    """知らせの最後に一言を付ける。作れなくても知らせは止めない。"""
+    if not cfg.get("comment"):
+        return msg
+    try:
+        import comment_ai
+        text, src = comment_ai.generate(comment_facts(result, now, done_count), list(state.get("comments") or []),
+                                        model=cfg.get("comment_model") or comment_ai.DEFAULT_MODEL, log=log)
+        if remember:
+            comment_ai.remember(state, text)
+        log(f"一言 {src}: {text}")
+        return f"{msg}\n\n> {text}"
+    except Exception as e:
+        log(f"一言を付けられなかった: {type(e).__name__} {e}")
+        return msg
+
+
 def notify_discord(result: dict, cfg: dict, state: dict, *, dry_run: bool = False) -> None:
-    """その日初めてなら一覧、そうでなければ変更だけを送る。送れたら state の notify を進める。
+    """毎回知らせる。その日初めてなら一覧、2回目からは3日以内の締切の状況と前回からの変化。
+    どちらも最後に一言を付ける。送れたら state の notify を進める。
     dry_run のときは送らず、送る内容をログに出すだけで、state も進めない。"""
     now = dt.datetime.now()
     prev = state.get("notify") or {}
+    known = prev.get("known") or {}
     known_now = {task_key(x): x["deadline"] for x in result["tasks"]}
+    done = newly_submitted(result, known)
     if prev.get("date") != today():
-        msg = daily_message(result, now)
+        msg = daily_message(result, now) + "\n".join([""] + submitted_lines(done)) if done else \
+            daily_message(result, now)
     else:
-        msg = diff_message(result, prev.get("known") or {})
+        msg = run_message(result, known, now)
+    msg = add_comment(msg, result, cfg, state, now, len(done), remember=not dry_run)
     if dry_run:
-        log("(試し) Discord には送らない。送る内容:\n" + (msg or "変更なし"))
+        log("(試し) Discord には送らない。送る内容:\n" + msg)
         return
-    sent = discord(msg, cfg) if msg else True
-    if sent:
+    if discord(msg, cfg):
         state["notify"] = {"date": today(), "known": known_now}
-
-
-def notify_mail(result: dict, cfg: dict, state: dict, *, dry_run: bool = False) -> None:
-    """その日初めて取れたときに、詳しい一覧を Gmail で自分あてに送る。準備ができていなければ何もしない。"""
-    if not cfg.get("mail"):
-        return
-    prev = state.get("mail") or {}
-    if prev.get("date") == today():
-        return
-    try:
-        import gmail_send
-        import mail_report
-        if not gmail_send.ready():
-            return
-        subject, text, body, known = mail_report.build(result, state, dt.datetime.now(), prev.get("known"))
-        if dry_run:
-            log(f"(試し) メールは送らない。件名: {subject}  本文 {len(text)} 字")
-            return
-        gmail_send.send(subject, text, body)
-        state["mail"] = {"date": today(), "known": known}
-        state.pop("mail_error", None)
-        log(f"メールを送った: {subject}")
-    except Exception as e:
-        name = type(e).__name__
-        log(f"メールを送れなかった: {name} {e}")
-        if state.get("mail_error") != today():  # 同じ日に何度も知らせない
-            state["mail_error"] = today()
-            hint = (f"{os.path.join(HERE, '資格情報の保存.cmd')} の5番で許可し直してください" if name == "GmailAuthError"
-                    else f"{LOG} を見てください")
-            discord(f"KitNavi のメールを送れませんでした: {e}\n{hint}", cfg, mention=False)
 
 
 def notify_result(result: dict) -> None:
@@ -544,7 +604,6 @@ class Session:
         write_result(result)
         notify_result(result)
         notify_discord(result, self.cfg, state, dry_run=dry_run)
-        notify_mail(result, self.cfg, state, dry_run=dry_run)
         save_json(STATE, state)
         log("終わり")
         return True

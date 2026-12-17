@@ -11,5 +11,6 @@
  "discord_user_id": "",
  "retry_minutes_until_first_success": 30,
  "evening_hour": 21,
- "mail": true
+ "comment": true,
+ "comment_model": "gemma3:4b"
 }

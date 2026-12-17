@@ -34,7 +34,7 @@ $net.Subscription = '<QueryList><Query Id="0" Path="Microsoft-Windows-NetworkPro
 $net.Delay = 'PT15S'
 $net.Enabled = $true
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel -ExecutionTimeLimit (New-TimeSpan -Hours 13)
-Register-ScheduledTask -TaskName $name -Action $action -Trigger @($logon, $unlock, $net) -Settings $settings -Principal $principal -Description "KIT Navi tasks and timetable to Discord and mail. See $dir" -Force | Out-Null
+Register-ScheduledTask -TaskName $name -Action $action -Trigger @($logon, $unlock, $net) -Settings $settings -Principal $principal -Description "KIT Navi tasks and timetable to Discord. See $dir" -Force | Out-Null
 
 # --- evening task: 21:00 daily, runs late after sleep; the script ignores runs before 21:00
 $eaction = New-ScheduledTaskAction -Execute $py -Argument "`"$dir\kitnavi_sync.py`" --evening" -WorkingDirectory $dir
