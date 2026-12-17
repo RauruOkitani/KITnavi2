@@ -1,4 +1,4 @@
-# kitnavi-notifier
+# kitnavi2
 
 金沢工業大学のポータル KITナビ から、未提出の課題と締切、時間割、授業明細を読み取り、Discord とメールで知らせる Windows 用のツールです。Claude から課題や時間割を聞ける MCP サーバーも付いています。
 
